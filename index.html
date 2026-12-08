@@ -2,22 +2,35 @@
 <html lang="zh-HK">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>港鐵及輕鐵實時到站時間（全港 2+2 站版）</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>港鐵、屯馬綫及輕鐵實時到站時間</title>
+
+  <!-- PWA 全螢幕與系統狀態列設定 -->
+  <meta name="theme-color" content="#0055a5" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="港鐵輕鐵到站" />
+  <link id="pwa-manifest" rel="manifest" />
+  <link id="apple-icon" rel="apple-touch-icon" />
+  <link id="fav-icon" rel="icon" type="image/png" />
+
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f4f6f8; margin: 0; padding: 16px; color: #222; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f4f6f8; margin: 0; padding: 16px; color: #222; -webkit-tap-highlight-color: transparent; }
     .container { max-width: 680px; margin: 0 auto; }
     .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
     .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
-    button { padding: 8px 14px; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; background: #0055a5; color: #fff; }
+    button { padding: 9px 14px; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; background: #0055a5; color: #fff; font-size: 14px; }
     button.secondary { background: #e2e8f0; color: #333; }
-    select { padding: 8px; border-radius: 8px; border: 1px solid #cbd5e1; flex: 1; min-width: 140px; }
+    select { padding: 8px; border-radius: 8px; border: 1px solid #cbd5e1; flex: 1; min-width: 140px; font-size: 14px; background: #fff; }
     .station-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #f1f5f9; padding-bottom: 8px; margin-bottom: 10px; }
     .badge { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: #e0f2fe; color: #0369a1; }
+    .badge.tml { background: #f3e8ff; color: #7e22ce; }
     .badge.lrt { background: #fef3c7; color: #b45309; }
     .train-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-size: 15px; }
     .train-row:last-child { border-bottom: none; }
     .time { font-weight: 700; color: #0055a5; }
+    .time.tml { color: #7e22ce; }
     .sub-title { font-size: 13px; color: #64748b; margin: 8px 0 4px; font-weight: 600; }
     .status-bar { font-size: 13px; color: #475569; margin-top: 4px; line-height: 1.5; }
   </style>
@@ -33,12 +46,17 @@
 
     <div id="manual-panel" style="display:none; margin-top: 10px; border-top: 1px solid #eee; padding-top: 10px;">
       <div class="controls">
-        <label style="font-size:13px; width:100%; font-weight:600;">港鐵站 1 & 2：</label>
+        <label style="font-size:13px; width:100%; font-weight:600;">港鐵站（全線最近）1 & 2：</label>
         <select id="sel-mtr1" onchange="applyManual()"></select>
         <select id="sel-mtr2" onchange="applyManual()"></select>
       </div>
       <div class="controls">
-        <label style="font-size:13px; width:100%; font-weight:600;">輕鐵站 1 & 2：</label>
+        <label style="font-size:13px; width:100%; font-weight:600; color:#7e22ce;">屯馬綫專區 1 & 2：</label>
+        <select id="sel-tml1" onchange="applyManual()"></select>
+        <select id="sel-tml2" onchange="applyManual()"></select>
+      </div>
+      <div class="controls">
+        <label style="font-size:13px; width:100%; font-weight:600; color:#b45309;">輕鐵站 1 & 2：</label>
         <select id="sel-lrt1" onchange="applyManual()"></select>
         <select id="sel-lrt2" onchange="applyManual()"></select>
       </div>
@@ -47,15 +65,106 @@
     <div class="status-bar" id="status-text">正在初始化定位...</div>
   </div>
 
-  <!-- 顯示區塊：2個港鐵站 + 2個輕鐵站 -->
+  <!-- 顯示區塊：2個最近港鐵站 + 2個最近屯馬綫站 + 2個最近輕鐵站 -->
   <div id="mtr-container"></div>
+  <div id="tml-container"></div>
   <div id="lrt-container"></div>
 </div>
 
 <script>
+// 動態生成獨立高畫質 App 圖示 (Canvas -> PNG Data URL) 與 PWA Manifest + Service Worker
+(function setupPWA() {
+  function generateAppIcon(size) {
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+
+    const grad = ctx.createLinearGradient(0, 0, size, size);
+    grad.addColorStop(0, "#0066cc");
+    grad.addColorStop(1, "#003d7a");
+    ctx.fillStyle = grad;
+    const r = size * 0.22;
+    ctx.beginPath();
+    ctx.moveTo(r, 0);
+    ctx.arcTo(size, 0, size, size, r);
+    ctx.arcTo(size, size, 0, size, r);
+    ctx.arcTo(0, size, 0, 0, r);
+    ctx.arcTo(0, 0, size, 0, r);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = size * 0.065;
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, size * 0.33, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineCap = "round";
+    ctx.lineWidth = size * 0.065;
+
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5, size * 0.25);
+    ctx.lineTo(size * 0.5, size * 0.75);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(size * 0.34, size * 0.36);
+    ctx.lineTo(size * 0.66, size * 0.36);
+    ctx.moveTo(size * 0.34, size * 0.64);
+    ctx.lineTo(size * 0.66, size * 0.64);
+    ctx.stroke();
+
+    ctx.fillStyle = "#fbbf24";
+    ctx.beginPath();
+    ctx.arc(size * 0.74, size * 0.26, size * 0.075, 0, Math.PI * 2);
+    ctx.fill();
+
+    return canvas.toDataURL("image/png");
+  }
+
+  const icon192 = generateAppIcon(192);
+  const icon512 = generateAppIcon(512);
+
+  document.getElementById("apple-icon").href = icon192;
+  document.getElementById("fav-icon").href = icon192;
+
+  const manifestObj = {
+    name: "港鐵、屯馬綫及輕鐵實時到站時間",
+    short_name: "港鐵輕鐵到站",
+    description: "自動 GPS 定位顯示最近 2 個港鐵站、2 個屯馬綫站及 2 個輕鐵站實時班次",
+    start_url: window.location.href,
+    scope: "./",
+    display: "standalone",
+    orientation: "portrait",
+    background_color: "#f4f6f8",
+    theme_color: "#0055a5",
+    icons: [
+      { src: icon192, sizes: "192x192", type: "image/png", purpose: "any maskable" },
+      { src: icon512, sizes: "512x512", type: "image/png", purpose: "any maskable" }
+    ]
+  };
+
+  const manifestBlob = new Blob([JSON.stringify(manifestObj)], { type: "application/manifest+json" });
+  document.getElementById("pwa-manifest").href = URL.createObjectURL(manifestBlob);
+
+  if ("serviceWorker" in navigator && window.isSecureContext) {
+    const swCode = `
+      self.addEventListener('install', (e) => self.skipWaiting());
+      self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+      self.addEventListener('fetch', (e) => {
+        e.respondWith(fetch(e.request).catch(() => new Response('Offline')));
+      });
+    `;
+    const swBlob = new Blob([swCode], { type: "application/javascript" });
+    navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
+  }
+})();
+
 // 全港港鐵重鐵站完整資料庫（涵蓋全部 10 條支援實時到站 API 的重鐵路線及轉綫站）
 const MTR_STATIONS = [
-  // 屯馬綫 (TML) & 轉綫站
+  // 屯馬綫 (TML) & 轉綫站（共 27 站）
   { id: "TUM", name: "屯門", lines: ["TML"], lat: 22.3953, lng: 113.9731 },
   { id: "SIH", name: "兆康", lines: ["TML"], lat: 22.4119, lng: 113.9788 },
   { id: "TIS", name: "天水圍", lines: ["TML"], lat: 22.4481, lng: 114.0049 },
@@ -169,6 +278,9 @@ const MTR_STATIONS = [
   { id: "SOH", name: "海怡半島", lines: ["SIL"], lat: 22.2432, lng: 114.1492 }
 ];
 
+// 篩選出所有屯馬綫 (TML) 車站
+const TML_STATIONS = MTR_STATIONS.filter(s => s.lines.includes("TML"));
+
 // 全港 68 個輕鐵站完整資料庫（按官方 Stop ID 排序）
 const LRT_STATIONS = [
   { id: "001", name: "屯門碼頭", lat: 22.3718, lng: 113.9665 },
@@ -248,24 +360,34 @@ const LINE_NAMES = {
 
 let currentMode = "GPS";
 let selectedMTRs = [
-  MTR_STATIONS.find(s => s.id === "YUL"),
-  MTR_STATIONS.find(s => s.id === "LOP")
+  MTR_STATIONS.find(s => s.id === "KWF"),
+  MTR_STATIONS.find(s => s.id === "KWH")
+];
+let selectedTMLs = [
+  TML_STATIONS.find(s => s.id === "TWW"),
+  TML_STATIONS.find(s => s.id === "MEF")
 ];
 let selectedLRTs = [
   LRT_STATIONS.find(s => s.id === "600"),
   LRT_STATIONS.find(s => s.id === "590")
 ];
 
-// 初始化 4 個下拉選單
+// 初始化 6 個下拉選單
 function initSelects() {
   const mtr1Sel = document.getElementById("sel-mtr1");
   const mtr2Sel = document.getElementById("sel-mtr2");
+  const tml1Sel = document.getElementById("sel-tml1");
+  const tml2Sel = document.getElementById("sel-tml2");
   const lrt1Sel = document.getElementById("sel-lrt1");
   const lrt2Sel = document.getElementById("sel-lrt2");
 
   MTR_STATIONS.forEach(s => {
     mtr1Sel.add(new Option(`${s.name}站 (${s.id})`, s.id));
     mtr2Sel.add(new Option(`${s.name}站 (${s.id})`, s.id));
+  });
+  TML_STATIONS.forEach(s => {
+    tml1Sel.add(new Option(`${s.name}站 (${s.id})`, s.id));
+    tml2Sel.add(new Option(`${s.name}站 (${s.id})`, s.id));
   });
   LRT_STATIONS.forEach(s => {
     lrt1Sel.add(new Option(`${s.name} (${s.id})`, s.id));
@@ -274,6 +396,8 @@ function initSelects() {
 
   mtr1Sel.value = selectedMTRs[0].id;
   mtr2Sel.value = selectedMTRs[1].id;
+  tml1Sel.value = selectedTMLs[0].id;
+  tml2Sel.value = selectedTMLs[1].id;
   lrt1Sel.value = selectedLRTs[0].id;
   lrt2Sel.value = selectedLRTs[1].id;
 }
@@ -296,12 +420,18 @@ function applyManual() {
   currentMode = "MANUAL";
   const mtr1Id = document.getElementById("sel-mtr1").value;
   const mtr2Id = document.getElementById("sel-mtr2").value;
+  const tml1Id = document.getElementById("sel-tml1").value;
+  const tml2Id = document.getElementById("sel-tml2").value;
   const lrt1Id = document.getElementById("sel-lrt1").value;
   const lrt2Id = document.getElementById("sel-lrt2").value;
 
   selectedMTRs = [
     MTR_STATIONS.find(s => s.id === mtr1Id),
     MTR_STATIONS.find(s => s.id === mtr2Id)
+  ];
+  selectedTMLs = [
+    TML_STATIONS.find(s => s.id === tml1Id),
+    TML_STATIONS.find(s => s.id === tml2Id)
   ];
   selectedLRTs = [
     LRT_STATIONS.find(s => s.id === lrt1Id),
@@ -312,10 +442,19 @@ function applyManual() {
   refreshData();
 }
 
-// 使用 GPS 尋找最近 2 個港鐵站 + 2 個輕鐵站
+// 使用 GPS 尋找最近 2 個港鐵站 + 2 個屯馬綫站 + 2 個輕鐵站
 function useGPS() {
   currentMode = "GPS";
   document.getElementById("manual-panel").style.display = "none";
+
+  if (!window.isSecureContext) {
+    document.getElementById("status-text").innerText =
+      "⚠️ 目前以本機檔案（file://）開啟，瀏覽器已停用 GPS。請透過 HTTPS 網址開啟，或使用下方手動查詢：";
+    toggleManual();
+    refreshData();
+    return;
+  }
+
   document.getElementById("status-text").innerText = "正在獲取 GPS 位置...";
 
   if (!navigator.geolocation) {
@@ -329,13 +468,19 @@ function useGPS() {
     (pos) => {
       const { latitude, longitude } = pos.coords;
 
-      // 排序找出最近 2 個港鐵站
+      // 1. 排序找出最近 2 個全線港鐵站
       const sortedMTR = [...MTR_STATIONS]
         .map(s => ({ ...s, dist: getDistance(latitude, longitude, s.lat, s.lng) }))
         .sort((a, b) => a.dist - b.dist);
       selectedMTRs = [sortedMTR[0], sortedMTR[1]];
 
-      // 排序找出最近 2 個輕鐵站
+      // 2. 排序找出最近 2 個屯馬綫站
+      const sortedTML = [...TML_STATIONS]
+        .map(s => ({ ...s, dist: getDistance(latitude, longitude, s.lat, s.lng) }))
+        .sort((a, b) => a.dist - b.dist);
+      selectedTMLs = [sortedTML[0], sortedTML[1]];
+
+      // 3. 排序找出最近 2 個輕鐵站
       const sortedLRT = [...LRT_STATIONS]
         .map(s => ({ ...s, dist: getDistance(latitude, longitude, s.lat, s.lng) }))
         .sort((a, b) => a.dist - b.dist);
@@ -344,11 +489,13 @@ function useGPS() {
       // 同步更新下拉選單預設值
       document.getElementById("sel-mtr1").value = selectedMTRs[0].id;
       document.getElementById("sel-mtr2").value = selectedMTRs[1].id;
+      document.getElementById("sel-tml1").value = selectedTMLs[0].id;
+      document.getElementById("sel-tml2").value = selectedTMLs[1].id;
       document.getElementById("sel-lrt1").value = selectedLRTs[0].id;
       document.getElementById("sel-lrt2").value = selectedLRTs[1].id;
 
       document.getElementById("status-text").innerText =
-        `模式：GPS 自動定位（最近港鐵：${selectedMTRs[0].name} ${(selectedMTRs[0].dist*1000).toFixed(0)}m、${selectedMTRs[1].name} ${(selectedMTRs[1].dist*1000).toFixed(0)}m）`;
+        `模式：GPS 自動定位｜最近港鐵：${selectedMTRs[0].name} (${(selectedMTRs[0].dist*1000).toFixed(0)}m)、${selectedMTRs[1].name} (${(selectedMTRs[1].dist*1000).toFixed(0)}m)｜最近屯馬綫：${selectedTMLs[0].name} (${(selectedTMLs[0].dist*1000).toFixed(0)}m)、${selectedTMLs[1].name} (${(selectedTMLs[1].dist*1000).toFixed(0)}m)`;
       refreshData();
     },
     (err) => {
@@ -356,21 +503,22 @@ function useGPS() {
       toggleManual();
       refreshData();
     },
-    { enableHighAccuracy: true, timeout: 8000 }
+    { enableHighAccuracy: false, timeout: 15000 }
   );
 }
 
-// 查詢港鐵 API（2 個車站）
+// 查詢全線港鐵 API（2 個車站）
 async function fetchMTR(stations) {
   const container = document.getElementById("mtr-container");
   let fullHtml = "";
 
   for (let i = 0; i < stations.length; i++) {
     const station = stations[i];
+    const distTag = station.dist ? ` · ${(station.dist * 1000).toFixed(0)}m` : "";
     let html = `<div class="card">
       <div class="station-header">
         <strong>🚇 港鐵：${station.name}站</strong>
-        <span class="badge">${currentMode === "GPS" ? `最近港鐵站 #${i + 1}` : `自選港鐵站 #${i + 1}`}</span>
+        <span class="badge">${currentMode === "GPS" ? `最近港鐵站 #${i + 1}${distTag}` : `自選港鐵站 #${i + 1}`}</span>
       </div>`;
 
     for (const line of station.lines) {
@@ -408,6 +556,51 @@ async function fetchMTR(stations) {
   container.innerHTML = fullHtml;
 }
 
+// 查詢屯馬綫專區 API（2 個最近屯馬綫站，僅顯示 TML 班次）
+async function fetchTML(stations) {
+  const container = document.getElementById("tml-container");
+  let fullHtml = "";
+
+  for (let i = 0; i < stations.length; i++) {
+    const station = stations[i];
+    const distTag = station.dist ? ` · ${(station.dist * 1000).toFixed(0)}m` : "";
+    let html = `<div class="card">
+      <div class="station-header">
+        <strong>🟣 屯馬綫：${station.name}站</strong>
+        <span class="badge tml">${currentMode === "GPS" ? `最近屯馬綫 #${i + 1}${distTag}` : `自選屯馬綫 #${i + 1}`}</span>
+      </div>`;
+
+    try {
+      const res = await fetch(`https://rt.data.gov.hk/v1/transport/mtr/getSchedule.php?line=TML&sta=${station.id}&lang=TC`);
+      const json = await res.json();
+      const key = `TML-${station.id}`;
+      const schedule = json.data?.[key];
+
+      if (!schedule) {
+        html += `<div class="train-row">暫無班次資料</div>`;
+      } else {
+        ["UP", "DOWN"].forEach(dir => {
+          if (schedule[dir] && schedule[dir].length > 0) {
+            schedule[dir].slice(0, 2).forEach(train => {
+              const destName = MTR_STATIONS.find(s => s.id === train.dest)?.name || train.dest;
+              const mins = train.ttnt === "0" ? "即將抵達" : `${train.ttnt} 分鐘`;
+              html += `<div class="train-row">
+                <span>往 <strong>${destName}</strong>（${train.plat}號月台）</span>
+                <span class="time tml">${mins}</span>
+              </div>`;
+            });
+          }
+        });
+      }
+    } catch (e) {
+      html += `<div class="train-row">讀取屯馬綫資料失敗</div>`;
+    }
+    html += `</div>`;
+    fullHtml += html;
+  }
+  container.innerHTML = fullHtml;
+}
+
 // 查詢輕鐵 API（2 個車站）
 async function fetchLRT(stations) {
   const container = document.getElementById("lrt-container");
@@ -415,10 +608,11 @@ async function fetchLRT(stations) {
 
   for (let i = 0; i < stations.length; i++) {
     const st = stations[i];
+    const distTag = st.dist ? ` · ${(st.dist * 1000).toFixed(0)}m` : "";
     let html = `<div class="card">
       <div class="station-header">
         <strong>🚊 輕鐵：${st.name}站</strong>
-        <span class="badge lrt">${currentMode === "GPS" ? `最近輕鐵站 #${i + 1}` : `自選輕鐵站 #${i + 1}`}</span>
+        <span class="badge lrt">${currentMode === "GPS" ? `最近輕鐵站 #${i + 1}${distTag}` : `自選輕鐵站 #${i + 1}`}</span>
       </div>`;
 
     try {
@@ -449,6 +643,7 @@ async function fetchLRT(stations) {
 
 function refreshData() {
   fetchMTR(selectedMTRs);
+  fetchTML(selectedTMLs);
   fetchLRT(selectedLRTs);
 }
 
