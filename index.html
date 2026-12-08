@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>港鐵及輕鐵實時到站時間（全港 2+2 站版）</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f4f6f8; margin: 0; padding: 16px; color: #222; }
+    .container { max-width: 680px; margin: 0 auto; }
+    .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+    button { padding: 8px 14px; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; background: #0055a5; color: #fff; }
+    button.secondary { background: #e2e8f0; color: #333; }
+    select { padding: 8px; border-radius: 8px; border: 1px solid #cbd5e1; flex: 1; min-width: 140px; }
+    .station-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #f1f5f9; padding-bottom: 8px; margin-bottom: 10px; }
+    .badge { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: #e0f2fe; color: #0369a1; }
+    .badge.lrt { background: #fef3c7; color: #b45309; }
+    .train-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f1f5f9; font-size: 15px; }
+    .train-row:last-child { border-bottom: none; }
+    .time { font-weight: 700; color: #0055a5; }
+    .sub-title { font-size: 13px; color: #64748b; margin: 8px 0 4px; font-weight: 600; }
+    .status-bar { font-size: 13px; color: #475569; margin-top: 4px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="card">
+    <div class="controls">
+      <button id="btn-gps" onclick="useGPS()">📍 GPS 自動定位</button>
+      <button class="secondary" onclick="toggleManual()">🔍 手動選擇車站</button>
+      <button class="secondary" onclick="refreshData()">🔄 立即更新</button>
+    </div>
+
+    <div id="manual-panel" style="display:none; margin-top: 10px; border-top: 1px solid #eee; padding-top: 10px;">
+      <div class="controls">
+        <label style="font-size:13px; width:100%; font-weight:600;">港鐵站 1 & 2：</label>
+        <select id="sel-mtr1" onchange="applyManual()"></select>
+        <select id="sel-mtr2" onchange="applyManual()"></select>
+      </div>
+      <div class="controls">
+        <label style="font-size:13px; width:100%; font-weight:600;">輕鐵站 1 & 2：</label>
+        <select id="sel-lrt1" onchange="applyManual()"></select>
+        <select id="sel-lrt2" onchange="applyManual()"></select>
+      </div>
+    </div>
+
+    <div class="status-bar" id="status-text">正在初始化定位...</div>
+  </div>
+
+  <!-- 顯示區塊：2個港鐵站 + 2個輕鐵站 -->
+  <div id="mtr-container"></div>
+  <div id="lrt-container"></div>
+</div>
+
+<script>
+// 全港港鐵重鐵站完整資料庫（涵蓋全部 10 條支援實時到站 API 的重鐵路線及轉綫站）
+const MTR_STATIONS = [
+  // 屯馬綫 (TML) & 轉綫站
+  { id: "TUM", name: "屯門", lines: ["TML"], lat: 22.3953, lng: 113.9731 },
+  { id: "SIH", name: "兆康", lines: ["TML"], lat: 22.4119, lng: 113.9788 },
+  { id: "TIS", name: "天水圍", lines: ["TML"], lat: 22.4481, lng: 114.0049 },
+  { id: "LOP", name: "朗屏", lines: ["TML"], lat: 22.4478, lng: 114.0253 },
+  { id: "YUL", name: "元朗", lines: ["TML"], lat: 22.4461, lng: 114.0352 },
+  { id: "KSR", name: "錦上路", lines: ["TML"], lat: 22.4347, lng: 114.0634 },
+  { id: "TWW", name: "荃灣西", lines: ["TML"], lat: 22.3686, lng: 114.1098 },
+  { id: "MEF", name: "美孚", lines: ["TML", "TWL"], lat: 22.3381, lng: 114.1376 },
+  { id: "NAC", name: "南昌", lines: ["TML", "TCL"], lat: 22.3268, lng: 114.1534 },
+  { id: "AUS", name: "柯士甸", lines: ["TML"], lat: 22.3048, lng: 114.1664 },
+  { id: "ETS", name: "尖東", lines: ["TML"], lat: 22.2955, lng: 114.1753 },
+  { id: "HUH", name: "紅磡", lines: ["TML", "EAL"], lat: 22.3031, lng: 114.1816 },
+  { id: "HOM", name: "何文田", lines: ["TML", "KTL"], lat: 22.3092, lng: 114.1827 },
+  { id: "TKW", name: "土瓜灣", lines: ["TML"], lat: 22.3172, lng: 114.1877 },
+  { id: "SUW", name: "宋皇臺", lines: ["TML"], lat: 22.3261, lng: 114.1912 },
+  { id: "KAT", name: "啟德", lines: ["TML"], lat: 22.3304, lng: 114.1994 },
+  { id: "DIH", name: "鑽石山", lines: ["TML", "KTL"], lat: 22.3401, lng: 114.2017 },
+  { id: "HIK", name: "顯徑", lines: ["TML"], lat: 22.3642, lng: 114.1714 },
+  { id: "TAW", name: "大圍", lines: ["TML", "EAL"], lat: 22.3731, lng: 114.1786 },
+  { id: "CKT", name: "車公廟", lines: ["TML"], lat: 22.3748, lng: 114.1862 },
+  { id: "STW", name: "沙田圍", lines: ["TML"], lat: 22.3772, lng: 114.1950 },
+  { id: "CIO", name: "第一城", lines: ["TML"], lat: 22.3879, lng: 114.2037 },
+  { id: "SHM", name: "石門", lines: ["TML"], lat: 22.3878, lng: 114.2084 },
+  { id: "TSH", name: "大水坑", lines: ["TML"], lat: 22.4089, lng: 114.2231 },
+  { id: "HEO", name: "恆安", lines: ["TML"], lat: 22.4176, lng: 114.2259 },
+  { id: "MOS", name: "馬鞍山", lines: ["TML"], lat: 22.4244, lng: 114.2316 },
+  { id: "WKS", name: "烏溪沙", lines: ["TML"], lat: 22.4292, lng: 114.2439 },
+
+  // 東鐵綫 (EAL)
+  { id: "ADM", name: "金鐘", lines: ["EAL", "TWL", "ISL", "SIL"], lat: 22.2793, lng: 114.1646 },
+  { id: "EXC", name: "會展", lines: ["EAL"], lat: 22.2817, lng: 114.1753 },
+  { id: "MKK", name: "旺角東", lines: ["EAL"], lat: 22.3222, lng: 114.1726 },
+  { id: "KOT", name: "九龍塘", lines: ["EAL", "KTL"], lat: 22.3369, lng: 114.1762 },
+  { id: "SHT", name: "沙田", lines: ["EAL"], lat: 22.3824, lng: 114.1874 },
+  { id: "FOT", name: "火炭", lines: ["EAL"], lat: 22.3953, lng: 114.1983 },
+  { id: "RAC", name: "馬場", lines: ["EAL"], lat: 22.4004, lng: 114.2031 },
+  { id: "UNI", name: "大學", lines: ["EAL"], lat: 22.4134, lng: 114.2102 },
+  { id: "TAP", name: "大埔墟", lines: ["EAL"], lat: 22.4447, lng: 114.1704 },
+  { id: "TWO", name: "太和", lines: ["EAL"], lat: 22.4511, lng: 114.1611 },
+  { id: "FAN", name: "粉嶺", lines: ["EAL"], lat: 22.4922, lng: 114.1387 },
+  { id: "SHS", name: "上水", lines: ["EAL"], lat: 22.5011, lng: 114.1277 },
+  { id: "LOW", name: "羅湖", lines: ["EAL"], lat: 22.5283, lng: 114.1133 },
+  { id: "LMC", name: "落馬洲", lines: ["EAL"], lat: 22.5146, lng: 114.0658 },
+
+  // 荃灣綫 (TWL)
+  { id: "CEN", name: "中環", lines: ["TWL", "ISL"], lat: 22.2819, lng: 114.1581 },
+  { id: "TST", name: "尖沙咀", lines: ["TWL"], lat: 22.2976, lng: 114.1722 },
+  { id: "JOR", name: "佐敦", lines: ["TWL"], lat: 22.3049, lng: 114.1717 },
+  { id: "YMT", name: "油麻地", lines: ["TWL", "KTL"], lat: 22.3130, lng: 114.1707 },
+  { id: "MOK", name: "旺角", lines: ["TWL", "KTL"], lat: 22.3193, lng: 114.1694 },
+  { id: "PRE", name: "太子", lines: ["TWL", "KTL"], lat: 22.3245, lng: 114.1683 },
+  { id: "SSP", name: "深水埗", lines: ["TWL"], lat: 22.3308, lng: 114.1622 },
+  { id: "CSW", name: "長沙灣", lines: ["TWL"], lat: 22.3355, lng: 114.1563 },
+  { id: "LCK", name: "荔枝角", lines: ["TWL"], lat: 22.3373, lng: 114.1483 },
+  { id: "LAK", name: "荔景", lines: ["TWL", "TCL"], lat: 22.3484, lng: 114.1262 },
+  { id: "KWF", name: "葵芳", lines: ["TWL"], lat: 22.3568, lng: 114.1279 },
+  { id: "KWH", name: "葵興", lines: ["TWL"], lat: 22.3632, lng: 114.1312 },
+  { id: "TWH", name: "大窩口", lines: ["TWL"], lat: 22.3708, lng: 114.1251 },
+  { id: "TSW", name: "荃灣", lines: ["TWL"], lat: 22.3736, lng: 114.1178 },
+
+  // 港島綫 (ISL)
+  { id: "KET", name: "堅尼地城", lines: ["ISL"], lat: 22.2812, lng: 114.1289 },
+  { id: "HKU", name: "香港大學", lines: ["ISL"], lat: 22.2840, lng: 114.1355 },
+  { id: "SYP", name: "西營盤", lines: ["ISL"], lat: 22.2858, lng: 114.1426 },
+  { id: "SHW", name: "上環", lines: ["ISL"], lat: 22.2869, lng: 114.1516 },
+  { id: "WAC", name: "灣仔", lines: ["ISL"], lat: 22.2776, lng: 114.1731 },
+  { id: "CAB", name: "銅鑼灣", lines: ["ISL"], lat: 22.2803, lng: 114.1852 },
+  { id: "TIH", name: "天后", lines: ["ISL"], lat: 22.2827, lng: 114.1917 },
+  { id: "FOH", name: "炮台山", lines: ["ISL"], lat: 22.2879, lng: 114.1942 },
+  { id: "NOP", name: "北角", lines: ["ISL", "TKL"], lat: 22.2911, lng: 114.2007 },
+  { id: "QUB", name: "鰂魚涌", lines: ["ISL", "TKL"], lat: 22.2881, lng: 114.2121 },
+  { id: "TAK", name: "太古", lines: ["ISL"], lat: 22.2846, lng: 114.2166 },
+  { id: "SWH", name: "西灣河", lines: ["ISL"], lat: 22.2818, lng: 114.2221 },
+  { id: "SKW", name: "筲箕灣", lines: ["ISL"], lat: 22.2791, lng: 114.2287 },
+  { id: "HFC", name: "杏花邨", lines: ["ISL"], lat: 22.2768, lng: 114.2398 },
+  { id: "CHW", name: "柴灣", lines: ["ISL"], lat: 22.2647, lng: 114.2369 },
+
+  // 觀塘綫 (KTL)
+  { id: "WHA", name: "黃埔", lines: ["KTL"], lat: 22.3051, lng: 114.1897 },
+  { id: "SKM", name: "石硤尾", lines: ["KTL"], lat: 22.3319, lng: 114.1686 },
+  { id: "LOF", name: "樂富", lines: ["KTL"], lat: 22.3381, lng: 114.1872 },
+  { id: "WTS", name: "黃大仙", lines: ["KTL"], lat: 22.3418, lng: 114.1939 },
+  { id: "CHH", name: "彩虹", lines: ["KTL"], lat: 22.3349, lng: 114.2089 },
+  { id: "KOB", name: "九龍灣", lines: ["KTL"], lat: 22.3235, lng: 114.2141 },
+  { id: "NTK", name: "牛頭角", lines: ["KTL"], lat: 22.3155, lng: 114.2191 },
+  { id: "KWT", name: "觀塘", lines: ["KTL"], lat: 22.3122, lng: 114.2264 },
+  { id: "LAT", name: "藍田", lines: ["KTL"], lat: 22.3067, lng: 114.2331 },
+  { id: "YAT", name: "油塘", lines: ["KTL", "TKL"], lat: 22.2978, lng: 114.2372 },
+  { id: "TIK", name: "調景嶺", lines: ["KTL", "TKL"], lat: 22.3045, lng: 114.2525 },
+
+  // 將軍澳綫 (TKL)
+  { id: "TKO", name: "將軍澳", lines: ["TKL"], lat: 22.3075, lng: 114.2600 },
+  { id: "HAH", name: "坑口", lines: ["TKL"], lat: 22.3156, lng: 114.2644 },
+  { id: "POA", name: "寶琳", lines: ["TKL"], lat: 22.3225, lng: 114.2581 },
+  { id: "LHP", name: "康城", lines: ["TKL"], lat: 22.2958, lng: 114.2689 },
+
+  // 東涌綫 (TCL) & 機場快綫 (AEL)
+  { id: "HOK", name: "香港", lines: ["TCL", "AEL"], lat: 22.2849, lng: 114.1582 },
+  { id: "KOW", name: "九龍", lines: ["TCL", "AEL"], lat: 22.3048, lng: 114.1615 },
+  { id: "OLY", name: "奧運", lines: ["TCL"], lat: 22.3178, lng: 114.1602 },
+  { id: "TSY", name: "青衣", lines: ["TCL", "AEL"], lat: 22.3585, lng: 114.1070 },
+  { id: "SUN", name: "欣澳", lines: ["TCL"], lat: 22.3318, lng: 114.0289 },
+  { id: "TUC", name: "東涌", lines: ["TCL"], lat: 22.2892, lng: 113.9415 },
+  { id: "AIR", name: "機場", lines: ["AEL"], lat: 22.3159, lng: 113.9365 },
+  { id: "AWE", name: "博覽館", lines: ["AEL"], lat: 22.3218, lng: 113.9412 },
+
+  // 南港島綫 (SIL)
+  { id: "OCP", name: "海洋公園", lines: ["SIL"], lat: 22.2486, lng: 114.1743 },
+  { id: "WCH", name: "黃竹坑", lines: ["SIL"], lat: 22.2482, lng: 114.1681 },
+  { id: "LET", name: "利東", lines: ["SIL"], lat: 22.2422, lng: 114.1561 },
+  { id: "SOH", name: "海怡半島", lines: ["SIL"], lat: 22.2432, lng: 114.1492 }
+];
+
+// 全港 68 個輕鐵站完整資料庫（按官方 Stop ID 排序）
+const LRT_STATIONS = [
+  { id: "001", name: "屯門碼頭", lat: 22.3718, lng: 113.9665 },
+  { id: "010", name: "美樂", lat: 22.3752, lng: 113.9613 },
+  { id: "015", name: "蝴蝶", lat: 22.3776, lng: 113.9613 },
+  { id: "020", name: "輕鐵車廠", lat: 22.3814, lng: 113.9634 },
+  { id: "030", name: "龍門", lat: 22.3853, lng: 113.9652 },
+  { id: "040", name: "青山村", lat: 22.3907, lng: 113.9675 },
+  { id: "050", name: "青雲", lat: 22.3939, lng: 113.9678 },
+  { id: "060", name: "建安", lat: 22.3951, lng: 113.9693 },
+  { id: "070", name: "河田", lat: 22.3976, lng: 113.9732 },
+  { id: "075", name: "蔡意橋", lat: 22.3999, lng: 113.9746 },
+  { id: "080", name: "澤豐", lat: 22.4045, lng: 113.9765 },
+  { id: "090", name: "屯門醫院", lat: 22.4084, lng: 113.9776 },
+  { id: "100", name: "兆康", lat: 22.4116, lng: 113.9786 },
+  { id: "110", name: "麒麟", lat: 22.4112, lng: 113.9764 },
+  { id: "120", name: "青松", lat: 22.4079, lng: 113.9735 },
+  { id: "130", name: "建生", lat: 22.4063, lng: 113.9693 },
+  { id: "140", name: "田景", lat: 22.4074, lng: 113.9660 },
+  { id: "150", name: "良景", lat: 22.4068, lng: 113.9636 },
+  { id: "160", name: "新圍", lat: 22.4046, lng: 113.9633 },
+  { id: "170", name: "石排", lat: 22.4017, lng: 113.9653 },
+  { id: "180", name: "山景 (北)", lat: 22.3992, lng: 113.9667 },
+  { id: "190", name: "山景 (南)", lat: 22.3965, lng: 113.9668 },
+  { id: "200", name: "鳴琴", lat: 22.3963, lng: 113.9675 },
+  { id: "212", name: "大興 (北)", lat: 22.4036, lng: 113.9693 },
+  { id: "220", name: "大興 (南)", lat: 22.4011, lng: 113.9718 },
+  { id: "230", name: "銀圍", lat: 22.4015, lng: 113.9739 },
+  { id: "240", name: "兆禧", lat: 22.3728, lng: 113.9674 },
+  { id: "250", name: "屯門泳池", lat: 22.3767, lng: 113.9701 },
+  { id: "260", name: "豐景園", lat: 22.3834, lng: 113.9729 },
+  { id: "265", name: "兆麟", lat: 22.3849, lng: 113.9752 },
+  { id: "270", name: "安定", lat: 22.3879, lng: 113.9752 },
+  { id: "275", name: "友愛", lat: 22.3869, lng: 113.9734 },
+  { id: "280", name: "市中心", lat: 22.3914, lng: 113.9746 },
+  { id: "295", name: "屯門", lat: 22.3949, lng: 113.9732 },
+  { id: "300", name: "杯渡", lat: 22.3951, lng: 113.9765 },
+  { id: "310", name: "何福堂", lat: 22.3973, lng: 113.9772 },
+  { id: "320", name: "新墟", lat: 22.4004, lng: 113.9776 },
+  { id: "330", name: "景峰", lat: 22.4039, lng: 113.9786 },
+  { id: "340", name: "鳳地", lat: 22.4071, lng: 113.9789 },
+  { id: "350", name: "藍地", lat: 22.4184, lng: 113.9826 },
+  { id: "360", name: "泥圍", lat: 22.4237, lng: 113.9866 },
+  { id: "370", name: "鍾屋村", lat: 22.4295, lng: 113.9912 },
+  { id: "380", name: "洪水橋", lat: 22.4336, lng: 113.9975 },
+  { id: "390", name: "塘坊村", lat: 22.4398, lng: 114.0068 },
+  { id: "400", name: "屏山", lat: 22.4426, lng: 114.0117 },
+  { id: "425", name: "坑尾村", lat: 22.4446, lng: 114.0046 },
+  { id: "430", name: "天水圍", lat: 22.4485, lng: 114.0045 },
+  { id: "435", name: "天慈", lat: 22.4526, lng: 114.0052 },
+  { id: "445", name: "天耀", lat: 22.4501, lng: 114.0029 },
+  { id: "448", name: "樂湖", lat: 22.4539, lng: 114.0005 },
+  { id: "450", name: "天湖", lat: 22.4542, lng: 114.0048 },
+  { id: "455", name: "銀座", lat: 22.4573, lng: 114.0051 },
+  { id: "460", name: "天瑞", lat: 22.4567, lng: 113.9994 },
+  { id: "468", name: "頌富", lat: 22.4616, lng: 113.9968 },
+  { id: "480", name: "天富", lat: 22.4648, lng: 113.9977 },
+  { id: "490", name: "翠湖", lat: 22.4601, lng: 113.9985 },
+  { id: "500", name: "天榮", lat: 22.4602, lng: 114.0027 },
+  { id: "510", name: "天悅", lat: 22.4633, lng: 114.0014 },
+  { id: "520", name: "天秀", lat: 22.4660, lng: 114.0033 },
+  { id: "530", name: "濕地公園", lat: 22.4694, lng: 114.0024 },
+  { id: "540", name: "天恆", lat: 22.4696, lng: 114.0006 },
+  { id: "550", name: "天逸", lat: 22.4666, lng: 113.9993 },
+  { id: "560", name: "水邊圍", lat: 22.4447, lng: 114.0185 },
+  { id: "570", name: "豐年路", lat: 22.4446, lng: 114.0219 },
+  { id: "580", name: "康樂路", lat: 22.4445, lng: 114.0252 },
+  { id: "590", name: "大棠路", lat: 22.4443, lng: 114.0285 },
+  { id: "600", name: "元朗", lat: 22.4457, lng: 114.0353 },
+  { id: "920", name: "三聖", lat: 22.3826, lng: 113.9776 }
+];
+
+const LINE_NAMES = {
+  TML: "屯馬綫", TWL: "荃灣綫", ISL: "港島綫", EAL: "東鐵綫",
+  KTL: "觀塘綫", TCL: "東涌綫", AEL: "機場快綫", SIL: "南港島綫", TKL: "將軍澳綫"
+};
+
+let currentMode = "GPS";
+let selectedMTRs = [
+  MTR_STATIONS.find(s => s.id === "YUL"),
+  MTR_STATIONS.find(s => s.id === "LOP")
+];
+let selectedLRTs = [
+  LRT_STATIONS.find(s => s.id === "600"),
+  LRT_STATIONS.find(s => s.id === "590")
+];
+
+// 初始化 4 個下拉選單
+function initSelects() {
+  const mtr1Sel = document.getElementById("sel-mtr1");
+  const mtr2Sel = document.getElementById("sel-mtr2");
+  const lrt1Sel = document.getElementById("sel-lrt1");
+  const lrt2Sel = document.getElementById("sel-lrt2");
+
+  MTR_STATIONS.forEach(s => {
+    mtr1Sel.add(new Option(`${s.name}站 (${s.id})`, s.id));
+    mtr2Sel.add(new Option(`${s.name}站 (${s.id})`, s.id));
+  });
+  LRT_STATIONS.forEach(s => {
+    lrt1Sel.add(new Option(`${s.name} (${s.id})`, s.id));
+    lrt2Sel.add(new Option(`${s.name} (${s.id})`, s.id));
+  });
+
+  mtr1Sel.value = selectedMTRs[0].id;
+  mtr2Sel.value = selectedMTRs[1].id;
+  lrt1Sel.value = selectedLRTs[0].id;
+  lrt2Sel.value = selectedLRTs[1].id;
+}
+
+// Haversine 計算兩點距離（公里）
+function getDistance(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180) * Math.cos(lat2*Math.PI/180) * Math.sin(dLon/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function toggleManual() {
+  const panel = document.getElementById("manual-panel");
+  panel.style.display = panel.style.display === "none" ? "block" : "none";
+}
+
+function applyManual() {
+  currentMode = "MANUAL";
+  const mtr1Id = document.getElementById("sel-mtr1").value;
+  const mtr2Id = document.getElementById("sel-mtr2").value;
+  const lrt1Id = document.getElementById("sel-lrt1").value;
+  const lrt2Id = document.getElementById("sel-lrt2").value;
+
+  selectedMTRs = [
+    MTR_STATIONS.find(s => s.id === mtr1Id),
+    MTR_STATIONS.find(s => s.id === mtr2Id)
+  ];
+  selectedLRTs = [
+    LRT_STATIONS.find(s => s.id === lrt1Id),
+    LRT_STATIONS.find(s => s.id === lrt2Id)
+  ];
+
+  document.getElementById("status-text").innerText = "模式：手動查詢";
+  refreshData();
+}
+
+// 使用 GPS 尋找最近 2 個港鐵站 + 2 個輕鐵站
+function useGPS() {
+  currentMode = "GPS";
+  document.getElementById("manual-panel").style.display = "none";
+  document.getElementById("status-text").innerText = "正在獲取 GPS 位置...";
+
+  if (!navigator.geolocation) {
+    document.getElementById("status-text").innerText = "裝置不支援 GPS，請改用手動選擇。";
+    toggleManual();
+    refreshData();
+    return;
+  }
+
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const { latitude, longitude } = pos.coords;
+
+      // 排序找出最近 2 個港鐵站
+      const sortedMTR = [...MTR_STATIONS]
+        .map(s => ({ ...s, dist: getDistance(latitude, longitude, s.lat, s.lng) }))
+        .sort((a, b) => a.dist - b.dist);
+      selectedMTRs = [sortedMTR[0], sortedMTR[1]];
+
+      // 排序找出最近 2 個輕鐵站
+      const sortedLRT = [...LRT_STATIONS]
+        .map(s => ({ ...s, dist: getDistance(latitude, longitude, s.lat, s.lng) }))
+        .sort((a, b) => a.dist - b.dist);
+      selectedLRTs = [sortedLRT[0], sortedLRT[1]];
+
+      // 同步更新下拉選單預設值
+      document.getElementById("sel-mtr1").value = selectedMTRs[0].id;
+      document.getElementById("sel-mtr2").value = selectedMTRs[1].id;
+      document.getElementById("sel-lrt1").value = selectedLRTs[0].id;
+      document.getElementById("sel-lrt2").value = selectedLRTs[1].id;
+
+      document.getElementById("status-text").innerText =
+        `模式：GPS 自動定位（最近港鐵：${selectedMTRs[0].name} ${(selectedMTRs[0].dist*1000).toFixed(0)}m、${selectedMTRs[1].name} ${(selectedMTRs[1].dist*1000).toFixed(0)}m）`;
+      refreshData();
+    },
+    (err) => {
+      document.getElementById("status-text").innerText = `GPS 定位失敗（${err.message}），已切換至手動模式。`;
+      toggleManual();
+      refreshData();
+    },
+    { enableHighAccuracy: true, timeout: 8000 }
+  );
+}
+
+// 查詢港鐵 API（2 個車站）
+async function fetchMTR(stations) {
+  const container = document.getElementById("mtr-container");
+  let fullHtml = "";
+
+  for (let i = 0; i < stations.length; i++) {
+    const station = stations[i];
+    let html = `<div class="card">
+      <div class="station-header">
+        <strong>🚇 港鐵：${station.name}站</strong>
+        <span class="badge">${currentMode === "GPS" ? `最近港鐵站 #${i + 1}` : `自選港鐵站 #${i + 1}`}</span>
+      </div>`;
+
+    for (const line of station.lines) {
+      try {
+        const res = await fetch(`https://rt.data.gov.hk/v1/transport/mtr/getSchedule.php?line=${line}&sta=${station.id}&lang=TC`);
+        const json = await res.json();
+        const key = `${line}-${station.id}`;
+        const schedule = json.data?.[key];
+
+        html += `<div class="sub-title">${LINE_NAMES[line] || line}</div>`;
+        if (!schedule) {
+          html += `<div class="train-row">暫無班次資料</div>`;
+          continue;
+        }
+
+        ["UP", "DOWN"].forEach(dir => {
+          if (schedule[dir] && schedule[dir].length > 0) {
+            schedule[dir].slice(0, 2).forEach(train => {
+              const destName = MTR_STATIONS.find(s => s.id === train.dest)?.name || train.dest;
+              const mins = train.ttnt === "0" ? "即將抵達" : `${train.ttnt} 分鐘`;
+              html += `<div class="train-row">
+                <span>往 <strong>${destName}</strong>（${train.plat}號月台）</span>
+                <span class="time">${mins}</span>
+              </div>`;
+            });
+          }
+        });
+      } catch (e) {
+        html += `<div class="train-row">讀取 ${line} 失敗</div>`;
+      }
+    }
+    html += `</div>`;
+    fullHtml += html;
+  }
+  container.innerHTML = fullHtml;
+}
+
+// 查詢輕鐵 API（2 個車站）
+async function fetchLRT(stations) {
+  const container = document.getElementById("lrt-container");
+  let fullHtml = "";
+
+  for (let i = 0; i < stations.length; i++) {
+    const st = stations[i];
+    let html = `<div class="card">
+      <div class="station-header">
+        <strong>🚊 輕鐵：${st.name}站</strong>
+        <span class="badge lrt">${currentMode === "GPS" ? `最近輕鐵站 #${i + 1}` : `自選輕鐵站 #${i + 1}`}</span>
+      </div>`;
+
+    try {
+      const res = await fetch(`https://rt.data.gov.hk/v1/transport/mtr/lrt/getSchedule?station_id=${st.id}`);
+      const json = await res.json();
+
+      if (!json.platform_list || json.platform_list.length === 0) {
+        html += `<div class="train-row">暫無班次資料</div>`;
+      } else {
+        json.platform_list.forEach(plat => {
+          html += `<div class="sub-title">${plat.platform_id} 號月台</div>`;
+          (plat.route_list || []).slice(0, 3).forEach(r => {
+            html += `<div class="train-row">
+              <span><strong>${r.route_no}</strong> 往 ${r.dest_ch}</span>
+              <span class="time">${r.time_ch || "-"}</span>
+            </div>`;
+          });
+        });
+      }
+    } catch (e) {
+      html += `<div class="train-row">讀取輕鐵資料失敗</div>`;
+    }
+    html += `</div>`;
+    fullHtml += html;
+  }
+  container.innerHTML = fullHtml;
+}
+
+function refreshData() {
+  fetchMTR(selectedMTRs);
+  fetchLRT(selectedLRTs);
+}
+
+// 啟動程序
+initSelects();
+useGPS();
+setInterval(refreshData, 30000);
+</script>
+</body>
+</html>
