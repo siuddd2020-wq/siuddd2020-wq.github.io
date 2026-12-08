@@ -33,15 +33,16 @@
     .time.tml { color: #7e22ce; }
     .sub-title { font-size: 13px; color: #64748b; margin: 8px 0 4px; font-weight: 600; }
     .status-bar { font-size: 13px; color: #475569; margin-top: 4px; line-height: 1.5; }
+    .timer-bar { font-size: 12px; color: #0055a5; font-weight: 600; margin-top: 6px; padding-top: 6px; border-top: 1px dashed #e2e8f0; display: flex; justify-content: space-between; }
   </style>
 </head>
 <body>
 <div class="container">
   <div class="card">
     <div class="controls">
-      <button id="btn-gps" onclick="useGPS()">📍 GPS 自動定位</button>
+      <button id="btn-gps" onclick="useGPS()">📍 GPS 持續追蹤</button>
       <button class="secondary" onclick="toggleManual()">🔍 手動選擇車站</button>
-      <button class="secondary" onclick="refreshData()">🔄 立即更新</button>
+      <button class="secondary" onclick="manualRefresh()">🔄 立即更新</button>
     </div>
 
     <div id="manual-panel" style="display:none; margin-top: 10px; border-top: 1px solid #eee; padding-top: 10px;">
@@ -62,7 +63,11 @@
       </div>
     </div>
 
-    <div class="status-bar" id="status-text">正在初始化定位...</div>
+    <div class="status-bar" id="status-text">正在初始化 GPS 追蹤...</div>
+    <div class="timer-bar">
+      <span id="countdown-text">⏱️ 30 秒後自動更新</span>
+      <span id="last-updated-text">最後更新：--:--:--</span>
+    </div>
   </div>
 
   <!-- 顯示區塊：2個最近港鐵站 + 2個最近屯馬綫站 + 2個最近輕鐵站 -->
@@ -133,7 +138,7 @@
   const manifestObj = {
     name: "港鐵、屯馬綫及輕鐵實時到站時間",
     short_name: "港鐵輕鐵到站",
-    description: "自動 GPS 定位顯示最近 2 個港鐵站、2 個屯馬綫站及 2 個輕鐵站實時班次",
+    description: "自動 GPS 持續追蹤顯示最近 2 個港鐵站、2 個屯馬綫站及 2 個輕鐵站實時班次",
     start_url: window.location.href,
     scope: "./",
     display: "standalone",
@@ -162,9 +167,9 @@
   }
 })();
 
-// 全港港鐵重鐵站完整資料庫（涵蓋全部 10 條支援實時到站 API 的重鐵路線及轉綫站）
+// 全港港鐵重鐵站完整資料庫
 const MTR_STATIONS = [
-  // 屯馬綫 (TML) & 轉綫站（共 27 站）
+  // 屯馬綫 (TML) & 轉綫站
   { id: "TUM", name: "屯門", lines: ["TML"], lat: 22.3953, lng: 113.9731 },
   { id: "SIH", name: "兆康", lines: ["TML"], lat: 22.4119, lng: 113.9788 },
   { id: "TIS", name: "天水圍", lines: ["TML"], lat: 22.4481, lng: 114.0049 },
@@ -278,10 +283,9 @@ const MTR_STATIONS = [
   { id: "SOH", name: "海怡半島", lines: ["SIL"], lat: 22.2432, lng: 114.1492 }
 ];
 
-// 篩選出所有屯馬綫 (TML) 車站
 const TML_STATIONS = MTR_STATIONS.filter(s => s.lines.includes("TML"));
 
-// 全港 68 個輕鐵站完整資料庫（按官方 Stop ID 排序）
+// 全港 68 個輕鐵站完整資料庫
 const LRT_STATIONS = [
   { id: "001", name: "屯門碼頭", lat: 22.3718, lng: 113.9665 },
   { id: "010", name: "美樂", lat: 22.3752, lng: 113.9613 },
@@ -359,18 +363,22 @@ const LINE_NAMES = {
 };
 
 let currentMode = "GPS";
+let gpsWatchId = null;
 let selectedMTRs = [
-  MTR_STATIONS.find(s => s.id === "KWF"),
-  MTR_STATIONS.find(s => s.id === "KWH")
+  MTR_STATIONS.find(s => s.id === "YUL"),
+  MTR_STATIONS.find(s => s.id === "LOP")
 ];
 let selectedTMLs = [
-  TML_STATIONS.find(s => s.id === "TWW"),
-  TML_STATIONS.find(s => s.id === "MEF")
+  TML_STATIONS.find(s => s.id === "YUL"),
+  TML_STATIONS.find(s => s.id === "LOP")
 ];
 let selectedLRTs = [
   LRT_STATIONS.find(s => s.id === "600"),
   LRT_STATIONS.find(s => s.id === "590")
 ];
+
+const REFRESH_INTERVAL = 30; // 30 秒自動更新
+let secondsLeft = REFRESH_INTERVAL;
 
 // 初始化 6 個下拉選單
 function initSelects() {
@@ -416,8 +424,17 @@ function toggleManual() {
   panel.style.display = panel.style.display === "none" ? "block" : "none";
 }
 
+function stopGPSWatch() {
+  if (gpsWatchId !== null && navigator.geolocation) {
+    navigator.geolocation.clearWatch(gpsWatchId);
+    gpsWatchId = null;
+  }
+}
+
 function applyManual() {
   currentMode = "MANUAL";
+  stopGPSWatch(); // 手動模式下停止 GPS 自動覆蓋車站
+
   const mtr1Id = document.getElementById("sel-mtr1").value;
   const mtr2Id = document.getElementById("sel-mtr2").value;
   const tml1Id = document.getElementById("sel-tml1").value;
@@ -438,83 +455,104 @@ function applyManual() {
     LRT_STATIONS.find(s => s.id === lrt2Id)
   ];
 
-  document.getElementById("status-text").innerText = "模式：手動查詢";
-  refreshData();
+  document.getElementById("status-text").innerText = "模式：手動查詢（僅每 30 秒更新所選車站班次）";
+  manualRefresh();
 }
 
-// 使用 GPS 尋找最近 2 個港鐵站 + 2 個屯馬綫站 + 2 個輕鐵站
+// 根據最新座標重算最近車站，若車站組合有變則立即更新畫面
+function handlePositionUpdate(pos, isInitial) {
+  if (currentMode !== "GPS") return;
+  const { latitude, longitude } = pos.coords;
+
+  const prevIds = [
+    selectedMTRs[0].id, selectedMTRs[1].id,
+    selectedTMLs[0].id, selectedTMLs[1].id,
+    selectedLRTs[0].id, selectedLRTs[1].id
+  ].join(",");
+
+  const sortedMTR = [...MTR_STATIONS]
+    .map(s => ({ ...s, dist: getDistance(latitude, longitude, s.lat, s.lng) }))
+    .sort((a, b) => a.dist - b.dist);
+  selectedMTRs = [sortedMTR[0], sortedMTR[1]];
+
+  const sortedTML = [...TML_STATIONS]
+    .map(s => ({ ...s, dist: getDistance(latitude, longitude, s.lat, s.lng) }))
+    .sort((a, b) => a.dist - b.dist);
+  selectedTMLs = [sortedTML[0], sortedTML[1]];
+
+  const sortedLRT = [...LRT_STATIONS]
+    .map(s => ({ ...s, dist: getDistance(latitude, longitude, s.lat, s.lng) }))
+    .sort((a, b) => a.dist - b.dist);
+  selectedLRTs = [sortedLRT[0], sortedLRT[1]];
+
+  document.getElementById("sel-mtr1").value = selectedMTRs[0].id;
+  document.getElementById("sel-mtr2").value = selectedMTRs[1].id;
+  document.getElementById("sel-tml1").value = selectedTMLs[0].id;
+  document.getElementById("sel-tml2").value = selectedTMLs[1].id;
+  document.getElementById("sel-lrt1").value = selectedLRTs[0].id;
+  document.getElementById("sel-lrt2").value = selectedLRTs[1].id;
+
+  document.getElementById("status-text").innerText =
+    `模式：GPS 持續追蹤中｜最近港鐵：${selectedMTRs[0].name} (${(selectedMTRs[0].dist*1000).toFixed(0)}m)、${selectedMTRs[1].name} (${(selectedMTRs[1].dist*1000).toFixed(0)}m)｜最近屯馬綫：${selectedTMLs[0].name} (${(selectedTMLs[0].dist*1000).toFixed(0)}m)、${selectedTMLs[1].name} (${(selectedTMLs[1].dist*1000).toFixed(0)}m)`;
+
+  const newIds = [
+    selectedMTRs[0].id, selectedMTRs[1].id,
+    selectedTMLs[0].id, selectedTMLs[1].id,
+    selectedLRTs[0].id, selectedLRTs[1].id
+  ].join(",");
+
+  // 首次定位或移動後最近車站改變時，立即刷新班次
+  if (isInitial || prevIds !== newIds) {
+    manualRefresh();
+  }
+}
+
+// 啟用 GPS 持續追蹤 (watchPosition)
 function useGPS() {
   currentMode = "GPS";
   document.getElementById("manual-panel").style.display = "none";
+  stopGPSWatch();
 
   if (!window.isSecureContext) {
     document.getElementById("status-text").innerText =
       "⚠️ 目前以本機檔案（file://）開啟，瀏覽器已停用 GPS。請透過 HTTPS 網址開啟，或使用下方手動查詢：";
     toggleManual();
-    refreshData();
+    manualRefresh();
     return;
   }
 
-  document.getElementById("status-text").innerText = "正在獲取 GPS 位置...";
+  document.getElementById("status-text").innerText = "正在啟動 GPS 持續定位...";
 
   if (!navigator.geolocation) {
     document.getElementById("status-text").innerText = "裝置不支援 GPS，請改用手動選擇。";
     toggleManual();
-    refreshData();
+    manualRefresh();
     return;
   }
 
-  navigator.geolocation.getCurrentPosition(
+  let isFirstFix = true;
+  gpsWatchId = navigator.geolocation.watchPosition(
     (pos) => {
-      const { latitude, longitude } = pos.coords;
-
-      // 1. 排序找出最近 2 個全線港鐵站
-      const sortedMTR = [...MTR_STATIONS]
-        .map(s => ({ ...s, dist: getDistance(latitude, longitude, s.lat, s.lng) }))
-        .sort((a, b) => a.dist - b.dist);
-      selectedMTRs = [sortedMTR[0], sortedMTR[1]];
-
-      // 2. 排序找出最近 2 個屯馬綫站
-      const sortedTML = [...TML_STATIONS]
-        .map(s => ({ ...s, dist: getDistance(latitude, longitude, s.lat, s.lng) }))
-        .sort((a, b) => a.dist - b.dist);
-      selectedTMLs = [sortedTML[0], sortedTML[1]];
-
-      // 3. 排序找出最近 2 個輕鐵站
-      const sortedLRT = [...LRT_STATIONS]
-        .map(s => ({ ...s, dist: getDistance(latitude, longitude, s.lat, s.lng) }))
-        .sort((a, b) => a.dist - b.dist);
-      selectedLRTs = [sortedLRT[0], sortedLRT[1]];
-
-      // 同步更新下拉選單預設值
-      document.getElementById("sel-mtr1").value = selectedMTRs[0].id;
-      document.getElementById("sel-mtr2").value = selectedMTRs[1].id;
-      document.getElementById("sel-tml1").value = selectedTMLs[0].id;
-      document.getElementById("sel-tml2").value = selectedTMLs[1].id;
-      document.getElementById("sel-lrt1").value = selectedLRTs[0].id;
-      document.getElementById("sel-lrt2").value = selectedLRTs[1].id;
-
-      document.getElementById("status-text").innerText =
-        `模式：GPS 自動定位｜最近港鐵：${selectedMTRs[0].name} (${(selectedMTRs[0].dist*1000).toFixed(0)}m)、${selectedMTRs[1].name} (${(selectedMTRs[1].dist*1000).toFixed(0)}m)｜最近屯馬綫：${selectedTMLs[0].name} (${(selectedTMLs[0].dist*1000).toFixed(0)}m)、${selectedTMLs[1].name} (${(selectedTMLs[1].dist*1000).toFixed(0)}m)`;
-      refreshData();
+      handlePositionUpdate(pos, isFirstFix);
+      isFirstFix = false;
     },
     (err) => {
       document.getElementById("status-text").innerText = `GPS 定位失敗（${err.message}），已切換至手動模式。`;
       toggleManual();
-      refreshData();
+      manualRefresh();
     },
-    { enableHighAccuracy: false, timeout: 15000 }
+    { enableHighAccuracy: false, maximumAge: 10000, timeout: 15000 }
   );
 }
 
-// 查詢全線港鐵 API（2 個車站）
+// 查詢全線港鐵 API
 async function fetchMTR(stations) {
   const container = document.getElementById("mtr-container");
   let fullHtml = "";
 
   for (let i = 0; i < stations.length; i++) {
     const station = stations[i];
-    const distTag = station.dist ? ` · ${(station.dist * 1000).toFixed(0)}m` : "";
+    const distTag = (currentMode === "GPS" && station.dist !== undefined) ? ` · ${(station.dist * 1000).toFixed(0)}m` : "";
     let html = `<div class="card">
       <div class="station-header">
         <strong>🚇 港鐵：${station.name}站</strong>
@@ -556,14 +594,14 @@ async function fetchMTR(stations) {
   container.innerHTML = fullHtml;
 }
 
-// 查詢屯馬綫專區 API（2 個最近屯馬綫站，僅顯示 TML 班次）
+// 查詢屯馬綫專區 API
 async function fetchTML(stations) {
   const container = document.getElementById("tml-container");
   let fullHtml = "";
 
   for (let i = 0; i < stations.length; i++) {
     const station = stations[i];
-    const distTag = station.dist ? ` · ${(station.dist * 1000).toFixed(0)}m` : "";
+    const distTag = (currentMode === "GPS" && station.dist !== undefined) ? ` · ${(station.dist * 1000).toFixed(0)}m` : "";
     let html = `<div class="card">
       <div class="station-header">
         <strong>🟣 屯馬綫：${station.name}站</strong>
@@ -601,14 +639,14 @@ async function fetchTML(stations) {
   container.innerHTML = fullHtml;
 }
 
-// 查詢輕鐵 API（2 個車站）
+// 查詢輕鐵 API
 async function fetchLRT(stations) {
   const container = document.getElementById("lrt-container");
   let fullHtml = "";
 
   for (let i = 0; i < stations.length; i++) {
     const st = stations[i];
-    const distTag = st.dist ? ` · ${(st.dist * 1000).toFixed(0)}m` : "";
+    const distTag = (currentMode === "GPS" && st.dist !== undefined) ? ` · ${(st.dist * 1000).toFixed(0)}m` : "";
     let html = `<div class="card">
       <div class="station-header">
         <strong>🚊 輕鐵：${st.name}站</strong>
@@ -641,16 +679,45 @@ async function fetchLRT(stations) {
   container.innerHTML = fullHtml;
 }
 
-function refreshData() {
-  fetchMTR(selectedMTRs);
-  fetchTML(selectedTMLs);
-  fetchLRT(selectedLRTs);
+async function refreshData() {
+  document.getElementById("countdown-text").innerText = "🔄 正在更新班次...";
+  await Promise.all([
+    fetchMTR(selectedMTRs),
+    fetchTML(selectedTMLs),
+    fetchLRT(selectedLRTs)
+  ]);
+  const now = new Date();
+  const timeStr = now.toTimeString().split(" ")[0];
+  document.getElementById("last-updated-text").innerText = `最後更新：${timeStr}`;
+  secondsLeft = REFRESH_INTERVAL;
+  document.getElementById("countdown-text").innerText = `⏱️ ${secondsLeft} 秒後自動更新`;
 }
+
+function manualRefresh() {
+  secondsLeft = REFRESH_INTERVAL;
+  refreshData();
+}
+
+// 每秒倒數，滿 30 秒自動更新班次
+setInterval(() => {
+  secondsLeft--;
+  if (secondsLeft <= 0) {
+    refreshData();
+  } else {
+    document.getElementById("countdown-text").innerText = `⏱️ ${secondsLeft} 秒後自動更新`;
+  }
+}, 1000);
+
+// 手機從背景切回前台時立即同步最新班次
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    manualRefresh();
+  }
+});
 
 // 啟動程序
 initSelects();
 useGPS();
-setInterval(refreshData, 30000);
 </script>
 </body>
 </html>
