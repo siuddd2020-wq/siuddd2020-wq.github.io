@@ -46,14 +46,14 @@
       <button class="secondary" onclick="manualRefresh()">🔄 立即更新</button>
     </div>
     <div class="controls">
-      <button class="tml-btn" onclick="quickPreset('YUL','LOP','600','590')">⚡ 元朗 / 朗屏</button>
-      <button class="tml-btn" onclick="quickPreset('KSR','YUL','600','590')">⚡ 錦上路 / 元朗</button>
-      <button class="tml-btn" onclick="quickPreset('TWW','KSR','600','590')">⚡ 荃灣西 / 錦上路</button>
+      <button class="tml-btn" onclick="quickPreset('TSW','KWF','YUL','LOP','600','590')">⚡ 元朗 / 朗屏</button>
+      <button class="tml-btn" onclick="quickPreset('TSW','KWF','KSR','YUL','600','590')">⚡ 錦上路 / 元朗</button>
+      <button class="tml-btn" onclick="quickPreset('TSW','TWH','TWW','KSR','600','590')">⚡ 荃灣西 / 錦上路</button>
     </div>
 
     <div id="manual-panel" style="display:none; margin-top: 10px; border-top: 1px solid #eee; padding-top: 10px;">
       <div class="controls">
-        <label style="font-size:13px; width:100%; font-weight:600;">港鐵站（全線最近）1 & 2：</label>
+        <label style="font-size:13px; width:100%; font-weight:600;">其他港鐵站（不含屯馬綫）1 & 2：</label>
         <select id="sel-mtr1" onchange="applyManual()"></select>
         <select id="sel-mtr2" onchange="applyManual()"></select>
       </div>
@@ -76,6 +76,7 @@
     </div>
   </div>
 
+  <!-- 顯示區塊：2個最近其他港鐵站(不含屯馬綫) + 2個最近屯馬綫站 + 2個最近輕鐵站 -->
   <div id="mtr-container"></div>
   <div id="tml-container"></div>
   <div id="lrt-container"></div>
@@ -165,7 +166,8 @@
   }
 })();
 
-const MTR_STATIONS = [
+// 全港港鐵重鐵站完整資料庫（用於終點站名稱對照及分線篩選）
+const ALL_MTR_STATIONS = [
   { id: "TUM", name: "屯門", lines: ["TML"], lat: 22.3953, lng: 113.9731 },
   { id: "SIH", name: "兆康", lines: ["TML"], lat: 22.4119, lng: 113.9788 },
   { id: "TIS", name: "天水圍", lines: ["TML"], lat: 22.4481, lng: 114.0049 },
@@ -265,8 +267,15 @@ const MTR_STATIONS = [
   { id: "SOH", name: "海怡半島", lines: ["SIL"], lat: 22.2432, lng: 114.1492 }
 ];
 
-const TML_STATIONS = MTR_STATIONS.filter(s => s.lines.includes("TML"));
+// 1. 第一區塊專用：排除「純屯馬綫」車站，並把轉綫站中的 TML 路線過濾掉（避免與下方屯馬綫專區重複）
+const NON_TML_MTR_STATIONS = ALL_MTR_STATIONS
+  .map(s => ({ ...s, lines: s.lines.filter(l => l !== "TML") }))
+  .filter(s => s.lines.length > 0);
 
+// 2. 第二區塊專用：所有屯馬綫 (TML) 車站
+const TML_STATIONS = ALL_MTR_STATIONS.filter(s => s.lines.includes("TML"));
+
+// 3. 第三區塊專用：全港 68 個輕鐵站
 const LRT_STATIONS = [
   { id: "001", name: "屯門碼頭", lat: 22.3718, lng: 113.9665 },
   { id: "010", name: "美樂", lat: 22.3752, lng: 113.9613 },
@@ -348,9 +357,19 @@ let gpsWatchId = null;
 let lastFix = null;
 let lastFixTime = null;
 
-let selectedMTRs = [MTR_STATIONS.find(s => s.id === "YUL"), MTR_STATIONS.find(s => s.id === "LOP")];
-let selectedTMLs = [TML_STATIONS.find(s => s.id === "YUL"), TML_STATIONS.find(s => s.id === "LOP")];
-let selectedLRTs = [LRT_STATIONS.find(s => s.id === "600"), LRT_STATIONS.find(s => s.id === "590")];
+// 預設：其他港鐵站（荃灣、葵芳）、屯馬綫（元朗、朗屏）、輕鐵（元朗、大棠路）
+let selectedMTRs = [
+  NON_TML_MTR_STATIONS.find(s => s.id === "TSW"),
+  NON_TML_MTR_STATIONS.find(s => s.id === "KWF")
+];
+let selectedTMLs = [
+  TML_STATIONS.find(s => s.id === "YUL"),
+  TML_STATIONS.find(s => s.id === "LOP")
+];
+let selectedLRTs = [
+  LRT_STATIONS.find(s => s.id === "600"),
+  LRT_STATIONS.find(s => s.id === "590")
+];
 
 const REFRESH_INTERVAL = 30;
 let secondsLeft = REFRESH_INTERVAL;
@@ -363,9 +382,10 @@ function initSelects() {
   const lrt1Sel = document.getElementById("sel-lrt1");
   const lrt2Sel = document.getElementById("sel-lrt2");
 
-  MTR_STATIONS.forEach(s => {
-    mtr1Sel.add(new Option(`${s.name}站 (${s.id})`, s.id));
-    mtr2Sel.add(new Option(`${s.name}站 (${s.id})`, s.id));
+  NON_TML_MTR_STATIONS.forEach(s => {
+    const lineTag = s.lines.map(l => LINE_NAMES[l] || l).join("/");
+    mtr1Sel.add(new Option(`${s.name}站 [${lineTag}]`, s.id));
+    mtr2Sel.add(new Option(`${s.name}站 [${lineTag}]`, s.id));
   });
   TML_STATIONS.forEach(s => {
     tml1Sel.add(new Option(`${s.name}站 (${s.id})`, s.id));
@@ -423,15 +443,15 @@ function stopGPSWatch() {
   }
 }
 
-function quickPreset(st1, st2, lrt1, lrt2) {
+function quickPreset(mtr1, mtr2, tml1, tml2, lrt1, lrt2) {
   currentMode = "MANUAL";
   stopGPSWatch();
   document.getElementById("manual-panel").style.display = "none";
-  selectedMTRs = [MTR_STATIONS.find(s => s.id === st1), MTR_STATIONS.find(s => s.id === st2)];
-  selectedTMLs = [TML_STATIONS.find(s => s.id === st1), TML_STATIONS.find(s => s.id === st2)];
+  selectedMTRs = [NON_TML_MTR_STATIONS.find(s => s.id === mtr1), NON_TML_MTR_STATIONS.find(s => s.id === mtr2)];
+  selectedTMLs = [TML_STATIONS.find(s => s.id === tml1), TML_STATIONS.find(s => s.id === tml2)];
   selectedLRTs = [LRT_STATIONS.find(s => s.id === lrt1), LRT_STATIONS.find(s => s.id === lrt2)];
   syncDropdowns();
-  document.getElementById("status-text").innerText = `模式：快捷鎖定（${selectedTMLs[0].name} ＋ ${selectedTMLs[1].name}）`;
+  document.getElementById("status-text").innerText = `模式：快捷鎖定（屯馬綫：${selectedTMLs[0].name} ＋ ${selectedTMLs[1].name}）`;
   manualRefresh();
 }
 
@@ -439,8 +459,8 @@ function applyManual() {
   currentMode = "MANUAL";
   stopGPSWatch();
   selectedMTRs = [
-    MTR_STATIONS.find(s => s.id === document.getElementById("sel-mtr1").value),
-    MTR_STATIONS.find(s => s.id === document.getElementById("sel-mtr2").value)
+    NON_TML_MTR_STATIONS.find(s => s.id === document.getElementById("sel-mtr1").value),
+    NON_TML_MTR_STATIONS.find(s => s.id === document.getElementById("sel-mtr2").value)
   ];
   selectedTMLs = [
     TML_STATIONS.find(s => s.id === document.getElementById("sel-tml1").value),
@@ -481,7 +501,8 @@ function handlePositionUpdate(pos, isInitial) {
     selectedLRTs[0].id, selectedLRTs[1].id
   ].join(",");
 
-  const sortedMTR = [...MTR_STATIONS]
+  // 1. 排序找出最近 2 個「非屯馬綫」港鐵站
+  const sortedMTR = [...NON_TML_MTR_STATIONS]
     .map(s => {
       const res = getDirectionalScore(s, latitude, longitude, moveDLat, moveDLng, speedKmh);
       return { ...s, dist: res.rawDist, score: res.score };
@@ -489,6 +510,7 @@ function handlePositionUpdate(pos, isInitial) {
     .sort((a, b) => a.score - b.score);
   selectedMTRs = [sortedMTR[0], sortedMTR[1]];
 
+  // 2. 排序找出最近 2 個「屯馬綫」車站
   const sortedTML = [...TML_STATIONS]
     .map(s => {
       const res = getDirectionalScore(s, latitude, longitude, moveDLat, moveDLng, speedKmh);
@@ -497,6 +519,7 @@ function handlePositionUpdate(pos, isInitial) {
     .sort((a, b) => a.score - b.score);
   selectedTMLs = [sortedTML[0], sortedTML[1]];
 
+  // 3. 排序找出最近 2 個「輕鐵」車站
   const sortedLRT = [...LRT_STATIONS]
     .map(s => ({ ...s, dist: getDistance(latitude, longitude, s.lat, s.lng) }))
     .sort((a, b) => a.dist - b.dist);
@@ -558,6 +581,7 @@ function useGPS() {
   );
 }
 
+// 查詢其他港鐵路線 API（已完全排除屯馬綫 TML）
 async function fetchMTR(stations) {
   const container = document.getElementById("mtr-container");
   let fullHtml = "";
@@ -567,11 +591,12 @@ async function fetchMTR(stations) {
     const distTag = (currentMode === "GPS" && station.dist !== undefined) ? ` · ${(station.dist * 1000).toFixed(0)}m` : "";
     let html = `<div class="card">
       <div class="station-header">
-        <strong>🚇 港鐵：${station.name}站</strong>
-        <span class="badge">${currentMode === "GPS" ? `最近港鐵站 #${i + 1}${distTag}` : `指定港鐵站 #${i + 1}`}</span>
+        <strong>🚇 其他港鐵：${station.name}站</strong>
+        <span class="badge">${currentMode === "GPS" ? `最近非屯馬綫 #${i + 1}${distTag}` : `指定其他港鐵 #${i + 1}`}</span>
       </div>`;
 
     for (const line of station.lines) {
+      if (line === "TML") continue; // 雙重保險排除屯馬綫
       try {
         const res = await fetch(`https://rt.data.gov.hk/v1/transport/mtr/getSchedule.php?line=${line}&sta=${station.id}&lang=TC`);
         const json = await res.json();
@@ -587,7 +612,7 @@ async function fetchMTR(stations) {
         ["UP", "DOWN"].forEach(dir => {
           if (schedule[dir] && schedule[dir].length > 0) {
             schedule[dir].slice(0, 2).forEach(train => {
-              const destName = MTR_STATIONS.find(s => s.id === train.dest)?.name || train.dest;
+              const destName = ALL_MTR_STATIONS.find(s => s.id === train.dest)?.name || train.dest;
               const mins = train.ttnt === "0" ? "即將抵達" : `${train.ttnt} 分鐘`;
               html += `<div class="train-row">
                 <span>往 <strong>${destName}</strong>（${train.plat}號月台）</span>
@@ -606,6 +631,7 @@ async function fetchMTR(stations) {
   container.innerHTML = fullHtml;
 }
 
+// 查詢屯馬綫專區 API
 async function fetchTML(stations) {
   const container = document.getElementById("tml-container");
   let fullHtml = "";
@@ -616,7 +642,7 @@ async function fetchTML(stations) {
     let html = `<div class="card">
       <div class="station-header">
         <strong>🟣 屯馬綫：${station.name}站</strong>
-        <span class="badge tml">${currentMode === "GPS" ? `屯馬綫 #${i + 1}${distTag}` : `指定屯馬綫 #${i + 1}`}</span>
+        <span class="badge tml">${currentMode === "GPS" ? `最近屯馬綫 #${i + 1}${distTag}` : `指定屯馬綫 #${i + 1}`}</span>
       </div>`;
 
     try {
@@ -631,7 +657,7 @@ async function fetchTML(stations) {
         ["UP", "DOWN"].forEach(dir => {
           if (schedule[dir] && schedule[dir].length > 0) {
             schedule[dir].slice(0, 2).forEach(train => {
-              const destName = MTR_STATIONS.find(s => s.id === train.dest)?.name || train.dest;
+              const destName = ALL_MTR_STATIONS.find(s => s.id === train.dest)?.name || train.dest;
               const mins = train.ttnt === "0" ? "即將抵達" : `${train.ttnt} 分鐘`;
               html += `<div class="train-row">
                 <span>往 <strong>${destName}</strong>（${train.plat}號月台）</span>
@@ -650,6 +676,7 @@ async function fetchTML(stations) {
   container.innerHTML = fullHtml;
 }
 
+// 查詢輕鐵 API
 async function fetchLRT(stations) {
   const container = document.getElementById("lrt-container");
   let fullHtml = "";
